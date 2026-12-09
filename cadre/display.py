@@ -298,7 +298,9 @@ def cec_active_source(wake=False):
 # Périphérique trouvé via le récepteur CEC (/sys/class/rc) : le lien by-path « hdmi-event »
 # désigne la prise audio HDMI, pas la télécommande.
 REMOTE_GLOB = "/sys/class/rc/rc*/input*/event*"
-INPUT_EVENT = struct.Struct("IIHHi")  # struct input_event 32 bits : sec, usec, type, code, value
+# struct input_event : sec, usec (long natif : 16 octets sur Pi Zero W en 32 bits, 24 sur
+# Pi Zero 2 W en 64 bits ; une taille fausse fait échouer read() avec EINVAL), type, code, value
+INPUT_EVENT = struct.Struct("llHHi")
 EV_KEY = 1
 KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN = 103, 105, 106, 108
 KEY_PAUSE, KEY_BACK, KEY_PLAYPAUSE, KEY_EXIT, KEY_PLAY = 119, 158, 164, 174, 207
