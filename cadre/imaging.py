@@ -36,6 +36,9 @@ NAME_RE = re.compile(r"^\d{8}-\d{6}_[0-9a-f]{10}\.jpg$")
 SIMILAR_BITS = 10  # empreintes visuelles à 10 bits d'écart au plus (sur 64) : même image
 SAME_SHOT = 120    # s : écart de date de prise de vue toléré (horloges, arrondis)
 _hash_lock = threading.Lock()
+# Recherche de doublon + enregistrement d'un seul tenant : deux traitements parallèles
+# (config.IMAGE_WORKERS) de la même photo n'en gardent qu'une.
+_commit_lock = threading.Lock()
 
 
 class Rejected(Exception):
@@ -209,19 +212,24 @@ def process(src, keep_original=False, original_name="", taken="", sig=""):
                        "renvoyer la photo, ou cocher « Conserver les originaux »")
     shot = date or parse_exif_date(taken)
     h = dhash(img)
-    if shot:  # sans date de prise de vue, pas de comparaison possible
-        similar = find_similar(h, shot)
-        if similar:
-            return similar, False
-    date = shot or datetime.now()
-    name = f"{date:%Y%m%d-%H%M%S}_{digest}.jpg"
-
     thumb = img.copy()
     thumb.thumbnail((TW, TH), Image.BICUBIC, reducing_gap=2.0)
-    # Miniature d'abord : la grille de l'admin ne voit jamais une photo sans miniature.
-    save_jpeg_atomic(thumb, os.path.join(config.THUMBS_DIR, name), quality=80)
-    save_jpeg_atomic(img, os.path.join(config.PHOTOS_DIR, name), quality=90)
-    remember_hash(name, h)
+
+    # Décodage et réductions (le plus long) faits en parallèle ; ici, en série.
+    with _commit_lock:
+        existing = find_by_digest(digest)  # même fichier traité entre-temps par un autre thread
+        if existing:
+            return existing, False
+        if shot:  # sans date de prise de vue, pas de comparaison possible
+            similar = find_similar(h, shot)
+            if similar:
+                return similar, False
+        date = shot or datetime.now()
+        name = f"{date:%Y%m%d-%H%M%S}_{digest}.jpg"
+        # Miniature d'abord : la grille de l'admin ne voit jamais une photo sans miniature.
+        save_jpeg_atomic(thumb, os.path.join(config.THUMBS_DIR, name), quality=80)
+        save_jpeg_atomic(img, os.path.join(config.PHOTOS_DIR, name), quality=90)
+        remember_hash(name, h)
 
     if keep_original:
         ext = os.path.splitext(original_name)[1].lower() or ".bin"

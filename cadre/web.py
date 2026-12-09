@@ -48,19 +48,20 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 
 class ProcessingQueue:
-    """File de traitement en tâche de fond ; un seul fichier traité à la fois (1 cœur)."""
+    """File de traitement en tâche de fond ; config.IMAGE_WORKERS fichiers à la fois."""
 
     def __init__(self):
         self.items = collections.deque()
         self.cond = threading.Condition()
         self.pending_bytes = 0
-        self.busy = False
+        self.busy = 0         # fichiers en cours de traitement
         self.done = 0         # compteurs cumulés depuis le démarrage du service :
         self.failed = 0       # le navigateur calcule sa progression par différence
         self.errors = collections.deque(maxlen=50)
 
     def start(self):
-        threading.Thread(target=self._run, name="traitement", daemon=True).start()
+        for i in range(config.IMAGE_WORKERS):
+            threading.Thread(target=self._run, name=f"traitement-{i + 1}", daemon=True).start()
 
     def full(self):
         return self.pending_bytes > QUEUE_MAX_BYTES
@@ -82,7 +83,7 @@ class ProcessingQueue:
                 while not self.items:
                     self.cond.wait()
                 path, original_name, size, taken, sig, gps = self.items.popleft()
-                self.busy = True
+                self.busy += 1
             t0 = time.monotonic()
             error = None
             try:
@@ -111,7 +112,7 @@ class ProcessingQueue:
                 except FileNotFoundError:
                     pass  # déplacé vers les originaux
             with self.cond:
-                self.busy = False
+                self.busy -= 1
                 self.pending_bytes -= size
                 if error:
                     self.failed += 1
@@ -122,7 +123,8 @@ class ProcessingQueue:
 
 
 queue = ProcessingQueue()
-process_lock = threading.Lock()  # un seul traitement d'image à la fois (1 cœur) : file + iCloud
+# Traitements d'image simultanés (file + iCloud) : 1 sur Pi Zero W, plus selon les cœurs et la RAM.
+process_lock = threading.BoundedSemaphore(config.IMAGE_WORKERS)
 
 
 def disk_status():
@@ -883,7 +885,8 @@ def main():
     threading.Thread(target=index_photos, name="empreintes", daemon=True).start()
 
     from waitress import serve
-    log.info("Admin web sur le port %d", args.port)
+    log.info("Admin web sur le port %d, %d traitement(s) d'image à la fois", args.port,
+             config.IMAGE_WORKERS)
     serve(app, host="0.0.0.0", port=args.port, threads=4, ident="cadre",
           channel_timeout=300)
 

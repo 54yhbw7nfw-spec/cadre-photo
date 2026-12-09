@@ -27,6 +27,26 @@ NET_SOCKET = os.path.join(RUN_DIR, "net.sock")     # commandes Wi-Fi envoyées �
 # Fichiers reçus en attente de traitement : en RAM (tmpfs) pour épargner la carte SD.
 INCOMING_DIR = os.environ.get("CADRE_INCOMING", "/run/cadre-web/incoming")
 
+
+def _image_workers():
+    """Traitements d'image menés en même temps par l'admin (envois, album iCloud).
+
+    CADRE_WORKERS (service cadre-web) l'impose ; sinon un cœur est laissé au diaporama et
+    chaque traitement compte ~128 Mo de RAM : 1 sur Pi Zero W (1 cœur), 3 sur Pi Zero 2 W.
+    """
+    try:
+        return max(1, int(os.environ["CADRE_WORKERS"]))
+    except (KeyError, ValueError):
+        pass
+    try:
+        ram_mb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2 ** 20
+    except (ValueError, OSError, AttributeError):
+        ram_mb = 512
+    return max(1, min((os.cpu_count() or 1) - 1, ram_mb // 128, 3))
+
+
+IMAGE_WORKERS = _image_workers()
+
 SCREEN_SIZE = (1280, 720)
 THUMB_SIZE = (320, 180)
 PHOTO_EXT = ".jpg"

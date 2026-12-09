@@ -36,7 +36,8 @@ cahier des charges : [cahier-des-charges.md](cahier-des-charges.md) ; mise à jo
 - Album iCloud : tester un lien de l'ancien format (`www.icloud.com/sharedalbum/#B0…`).
 - Lieu : impossible pour les photos déjà envoyées sans position (WhatsApp, ou réduites avant
   cette fonction) ; il faut renvoyer les originaux.
-- Raspberry Pi Zero 2 W : démarrage ~3 fois plus rapide, 1080p envisageable.
+- Raspberry Pi Zero 2 W (même code, 64 bits, installé et testé) : démarrage ~3 fois plus rapide,
+  1080p envisageable. Déjà exploité : 3 traitements d'image à la fois (voir « Admin web »).
 - Garde-fou de mise à jour : il ne vérifie que les services et l'admin ; une régression plus
   discrète se corrige avec « Revenir à la version précédente ».
 
@@ -246,8 +247,14 @@ pour déployer) :
   date de prise de vue (`taken`) et une signature nom|taille|date du fichier (`sig`) qui sert à
   détecter les doublons. La photo suivante est préparée pendant l'envoi de la courante.
 - Envoi séquentiel, 6 essais avec pauses croissantes (Wi-Fi faible) ; le serveur range chaque fichier en RAM et répond
-  503 quand la file dépasse 40 Mo (le navigateur réessaie). Un thread traite un fichier à la fois,
-  avec `Nice=10` et E/S en priorité basse pour ne pas saccader le diaporama.
+  503 quand la file dépasse 40 Mo (le navigateur réessaie). Fichiers traités par
+  `config.IMAGE_WORKERS` threads (file et album iCloud confondus), avec `Nice=10` et E/S en
+  priorité basse pour ne pas saccader le diaporama.
+- Traitements simultanés : un cœur laissé au diaporama, ~128 Mo de RAM chacun, 3 au plus → 1 sur
+  Pi Zero W, 3 sur Pi Zero 2 W ; le journal de `cadre-web` l'indique au démarrage. À imposer par
+  `sudo systemctl edit cadre-web` (`[Service]` / `Environment=CADRE_WORKERS=2`). Décodage et
+  réductions en parallèle ; recherche de doublon et enregistrement en série (`imaging._commit_lock`) :
+  deux envois simultanés de la même photo n'en gardent qu'une.
 - Nom des photos `AAAAMMJJ-HHMMSS_<empreinte>.jpg` : date de prise de vue EXIF (sinon date de
   réception) → ordre chronologique en mode non aléatoire ; empreinte → doublons ignorés et
   miniatures mises en cache par le navigateur.
@@ -261,6 +268,12 @@ pour déployer) :
 | Diaporama pendant le traitement | 59,5 i/s médiane, 52 i/s au pire |
 | Mémoire de l'admin | 31 Mo (pic 44 Mo) |
 | Débit d'upload actuel | ~200 à 500 Ko/s : signal Wi-Fi faible (-80 dBm) à l'emplacement du Pi |
+
+| Mesure (Pi Zero 2 W, 20 photos 12 Mpx envoyées 2 fois, hors réseau) | Durée | RAM max |
+|---|---|---|
+| 1 traitement à la fois | 11,8 s | 51 Mo |
+| 2 traitements | 6,3 s | 61 Mo |
+| 3 traitements (réglage automatique) | 5,9 s | 70 Mo |
 
 ## Album iCloud partagé
 
@@ -276,8 +289,8 @@ pour déployer) :
 - Ancien album (`www.icloud.com/sharedalbum/#<jeton>`) : `sharedstreams` webstream +
   webasseturls (réponse 330 = autre serveur) ; plus grande version ≤ 2560 px. Non testé faute
   d'album de ce type.
-- Photos traitées comme un envoi (`imaging.process`, signature `icloud:<id>`), un seul traitement
-  à la fois avec la file de l'admin. Photo retirée de l'album → supprimée du cadre ; changement
+- Photos traitées comme un envoi (`imaging.process`, signature `icloud:<id>`), dans la même limite
+  de traitements simultanés que la file de l'admin. Photo retirée de l'album → supprimée du cadre ; changement
   d'album → photos de l'ancien retirées ; photo de l'album supprimée dans l'admin → pas
   retéléchargée, sauf synchronisation demandée dans l'admin (bouton) : l'album revient en
   entier. Liseré orange dans la galerie de l'admin. Photos de l'admin jamais touchées (pas de détection de doublon entre les deux).
