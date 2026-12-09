@@ -22,7 +22,8 @@ import threading
 import gi
 
 gi.require_version("Gst", "1.0")
-from gi.repository import Gst  # noqa: E402
+gi.require_version("GstPbutils", "1.0")
+from gi.repository import Gst, GstPbutils  # noqa: E402
 
 # skip-vsync : kmssink n'attend pas les événements « image affichée » du contrôleur d'écran.
 # Le descripteur étant partagé, il recevrait aussi ceux du diaporama et planterait dessus.
@@ -36,6 +37,16 @@ def say(line):
     print(line, flush=True)
 
 
+def has_audio(path):
+    """Piste son présente ? Sans elle, la branche SOUND attend un flux qui ne vient jamais et la
+    préparation reste bloquée (vidéos muettes : time-lapse, enregistrement d'écran…)."""
+    try:
+        info = GstPbutils.Discoverer.new(10 * Gst.SECOND).discover_uri(Gst.filename_to_uri(path))
+        return bool(info.get_audio_streams())
+    except Exception:  # GLib.Error : fichier illisible, le pipeline le dira
+        return True
+
+
 class Player:
     def __init__(self, fd):
         self.fd = fd
@@ -43,8 +54,8 @@ class Player:
         self.lock = threading.Lock()
         self.done = threading.Event()  # vidéo finie : le processus s'arrête
 
-    def load(self, path, sound):
-        self.stop(quiet=True)
+    def prepare(self, path, sound):
+        """Pipeline prêt à jouer (PAUSED) ; (pipeline, None) ou (None, message d'erreur)."""
         pipeline = Gst.parse_launch(VIDEO + (SOUND if sound else ""))
         pipeline.get_by_name("src").set_property("location", path)
         # Copie du descripteur pour chaque vidéo : kmssink le ferme en s'arrêtant.
@@ -54,7 +65,20 @@ class Player:
             PREPARE_TIMEOUT * Gst.SECOND, Gst.MessageType.ASYNC_DONE | Gst.MessageType.ERROR)
         if msg is None or msg.type == Gst.MessageType.ERROR:
             pipeline.set_state(Gst.State.NULL)
-            say("error " + (msg.parse_error()[0].message if msg else "préparation trop longue"))
+            return None, msg.parse_error()[0].message if msg else None
+        return pipeline, None
+
+    def load(self, path, sound):
+        self.stop(quiet=True)
+        sound = sound and has_audio(path)
+        pipeline, error = self.prepare(path, sound)
+        if pipeline is None and sound and error:
+            # Écran sans son (moniteur sans haut-parleurs, EDID absent : ALSA refuse
+            # l'ouverture, erreur 524) : la vidéo est lue muette plutôt que sautée.
+            print(f"Son impossible ({error}) : lecture sans le son", file=sys.stderr, flush=True)
+            pipeline, error = self.prepare(path, False)
+        if pipeline is None:
+            say("error " + (error or "préparation trop longue"))
             return
         with self.lock:
             self.pipeline = pipeline
